@@ -1,0 +1,42 @@
+name: Reverb DSP validation
+on:
+  push:
+    branches: [codex/validate-reverb-zero-width]
+permissions:
+  contents: read
+jobs:
+  dsp-tests:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+      - name: Install native test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y g++ catch2 libwxgtk3.0-gtk3-dev
+      - name: Prepare Catch2 runner and unchanged DSP header
+        run: |
+          printf '#define CATCH_CONFIG_MAIN\n#include <catch2/catch.hpp>\n' > "$RUNNER_TEMP/catch-main.cpp"
+          mkdir "$RUNNER_TEMP/reverb-baseline"
+          git show ab5e9a663bc55980aa7f8d4011b4033360bdea84:au3/libraries/au3-math/Reverb_libSoX.h > "$RUNNER_TEMP/reverb-baseline/Reverb_libSoX.h"
+      - name: Regressions fail against unchanged production code
+        run: |
+          g++ -std=c++17 -O1 $(wx-config --cxxflags) -I"$RUNNER_TEMP/reverb-baseline" -Iau3/libraries/au3-math \
+            "$RUNNER_TEMP/catch-main.cpp" au3/libraries/au3-math/tests/ReverbTests.cpp \
+            $(wx-config --libs base) -o "$RUNNER_TEMP/reverb-tests-base"
+          set +e
+          "$RUNNER_TEMP/reverb-tests-base" --reporter compact > "$RUNNER_TEMP/reverb-base.log" 2>&1
+          test_status=$?
+          set -e
+          cat "$RUNNER_TEMP/reverb-base.log"
+          test "$test_status" -ne 0
+          grep -q 'Failed 2 test cases' "$RUNNER_TEMP/reverb-base.log"
+      - name: All math test sources pass with the fix
+        run: |
+          g++ -std=c++17 -O1 $(wx-config --cxxflags) -Iau3/libraries/au3-math \
+            "$RUNNER_TEMP/catch-main.cpp" au3/libraries/au3-math/tests/MathTests.cpp \
+            au3/libraries/au3-math/tests/ReverbTests.cpp $(wx-config --libs base) -o "$RUNNER_TEMP/math-tests"
+          "$RUNNER_TEMP/math-tests" --reporter compact
+          git diff --check ab5e9a663bc55980aa7f8d4011b4033360bdea84 HEAD
